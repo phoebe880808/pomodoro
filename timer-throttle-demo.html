@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>計時不準示範</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 24px 16px;
+      font-family: system-ui, "Microsoft JhengHei", sans-serif;
+      line-height: 1.7;
+      color: #222;
+    }
+    h1 { margin-top: 0; }
+    button, select { padding: 8px 14px; font-size: 16px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .timers { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 20px 0; }
+    .timer { padding: 16px; border: 3px solid; border-radius: 8px; }
+    .timer h2 { margin: 0; font-size: 18px; }
+    .timer p { margin: 0; }
+    .wrong { border-color: #c62828; }
+    .right { border-color: #2e7d32; }
+    .number { font-size: 56px; font-weight: bold; font-variant-numeric: tabular-nums; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 8px; border: 1px solid #ccc; text-align: left; }
+    pre { padding: 12px; overflow-x: auto; background: #f3f3f3; border-radius: 8px; }
+    code { font-family: Consolas, monospace; }
+  </style>
+</head>
+<body>
+  <h1>為什麼倒數計時會不準？</h1>
+
+  <div class="controls">
+    <label>
+      setInterval 間隔
+      <select id="interval">
+        <option value="100">100 毫秒（切換分頁很快就看得出來）</option>
+        <option value="1000">1000 毫秒（和番茄鐘原本的寫法相同）</option>
+      </select>
+    </label>
+    <button id="start">開始</button>
+    <button id="stop" disabled>停止</button>
+    <button id="block" disabled>讓網頁卡住 5 秒</button>
+  </div>
+
+  <div class="timers">
+    <section class="timer wrong">
+      <h2>❌ 用執行次數計時</h2>
+      <p class="number" id="wrong">1500.0</p>
+      <p>每執行一次，就扣掉一次間隔的時間</p>
+    </section>
+    <section class="timer right">
+      <h2>✅ 用結束時間計時</h2>
+      <p class="number" id="right">1500.0</p>
+      <p>每執行一次，就用現在時間重新計算</p>
+    </section>
+  </div>
+
+  <p>左邊比右邊慢了 <strong id="diff">0.0</strong> 秒</p>
+
+  <h2>使用方式</h2>
+  <h3>方法一：切換分頁</h3>
+  <ol>
+    <li>間隔選「100 毫秒」，按「開始」。</li>
+    <li>切換到<strong>同一個視窗的其他分頁</strong>，等 20 秒左右。</li>
+    <li>切回來，左邊會比右邊慢很多，下面的表格會多一筆紀錄。</li>
+  </ol>
+  <h3>方法二：讓網頁卡住</h3>
+  <ol>
+    <li>按「開始」，再按「讓網頁卡住 5 秒」。</li>
+    <li>卡住時 setInterval 無法執行。結束後，右邊馬上跳到正確時間，左邊則慢了大約 5 秒。</li>
+  </ol>
+  <h3>方法三：重現番茄鐘的情況</h3>
+  <ol>
+    <li>間隔選「1000 毫秒」，按「開始」。</li>
+    <li>切換到其他分頁，等 8 分鐘以上再切回來。</li>
+    <li>Chrome 的分頁在背景超過 5 分鐘後，可能一分鐘才執行一次，所以要等久一點。</li>
+  </ol>
+
+  <h2>切換分頁紀錄</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>離開多久</th>
+        <th>應該執行幾次</th>
+        <th>實際執行幾次</th>
+      </tr>
+    </thead>
+    <tbody id="logs"></tbody>
+  </table>
+
+  <h2>原因</h2>
+  <p>
+    <code>setInterval(fn, 1000)</code> 的意思是「大約每 1 秒執行一次」，瀏覽器不保證準時。
+    為了省電，瀏覽器會減少背景分頁的執行次數，這叫做<strong>節流</strong>。
+    電腦睡眠或網頁卡住時，也會少執行。
+  </p>
+  <pre><code>// ❌ 少執行幾次，就少扣幾秒
+setInterval(() => {
+  timeleft--
+}, 1000)
+
+// ✅ 少執行幾次也沒關係，下次執行就會算出正確時間
+const endTime = Date.now() + timeleft * 1000
+setInterval(() => {
+  timeleft = Math.ceil((endTime - Date.now()) / 1000)
+}, 250)</code></pre>
+  <p>
+    注意：這個寫法能讓<strong>剩餘時間正確</strong>，但不能讓瀏覽器準時執行。
+    在背景倒數結束時，鈴聲還是可能晚一點才響。
+  </p>
+
+  <script>
+    // 倒數總秒數，25 分鐘
+    const TOTAL = 1500
+
+    const intervalSelect = document.querySelector('#interval')
+    const startBtn = document.querySelector('#start')
+    const stopBtn = document.querySelector('#stop')
+    const blockBtn = document.querySelector('#block')
+    const wrongText = document.querySelector('#wrong')
+    const rightText = document.querySelector('#right')
+    const diffText = document.querySelector('#diff')
+    const logs = document.querySelector('#logs')
+
+    let timer = 0
+    // 是否倒數中
+    let counting = false
+    // setInterval 間隔，單位是毫秒
+    let interval = 100
+    // setInterval 執行次數
+    let count = 0
+    // 結束時間
+    let endTime = 0
+    // 離開分頁的時間，0 代表沒有離開
+    let leaveTime = 0
+    // 離開分頁時的執行次數
+    let leaveCount = 0
+
+    const update = () => {
+      // ❌ 用執行次數計算剩餘秒數
+      const wrong = Math.max(0, TOTAL - count * interval / 1000)
+      // ✅ 用結束時間計算剩餘秒數
+      const right = Math.max(0, (endTime - Date.now()) / 1000)
+
+      wrongText.textContent = wrong.toFixed(1)
+      rightText.textContent = right.toFixed(1)
+      diffText.textContent = Math.max(0, wrong - right).toFixed(1)
+
+      if (right <= 0) {
+        stop()
+      }
+    }
+
+    const start = () => {
+      interval = Number(intervalSelect.value)
+      count = 0
+      leaveTime = 0
+      endTime = Date.now() + TOTAL * 1000
+      logs.innerHTML = ''
+      setCounting(true)
+      update()
+
+      timer = setInterval(() => {
+        count++
+        update()
+      }, interval)
+    }
+
+    const stop = () => {
+      clearInterval(timer)
+      setCounting(false)
+    }
+
+    const setCounting = value => {
+      counting = value
+      startBtn.disabled = value
+      intervalSelect.disabled = value
+      stopBtn.disabled = !value
+      blockBtn.disabled = !value
+    }
+
+    // 用迴圈占住瀏覽器 5 秒，這段時間其他程式都不能執行
+    // 只是為了示範，實際開發不要這樣寫
+    const block = () => {
+      const blockEnd = Date.now() + 5000
+      while (Date.now() < blockEnd) {
+        // 什麼都不做，只是等時間過去
+      }
+    }
+
+    // 離開或回到分頁時觸發
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (!counting) return
+        leaveTime = Date.now()
+        leaveCount = count
+      } else if (leaveTime > 0) {
+        const ms = Date.now() - leaveTime
+        logs.innerHTML += `
+          <tr>
+            <td>${(ms / 1000).toFixed(1)} 秒</td>
+            <td>${Math.floor(ms / interval)} 次</td>
+            <td>${count - leaveCount} 次</td>
+          </tr>
+        `
+        leaveTime = 0
+      }
+    })
+
+    startBtn.addEventListener('click', start)
+    stopBtn.addEventListener('click', stop)
+    blockBtn.addEventListener('click', block)
+  </script>
+</body>
+</html>
